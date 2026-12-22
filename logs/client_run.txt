@@ -1,0 +1,199 @@
+Connected to order-system, protocol 2026-07-28
+Tools: get_order, list_orders_by_customer, cancel_order 
+
+--- 1. get one order
+get_order({"order_id": "ORD-1003"})  isError=False
+{
+  "order_id": "ORD-1003",
+  "customer_id": "CUST-001",
+  "customer_name": "Asha Patel",
+  "order_date": "2026-12-21",
+  "status": "pending",
+  "items": [
+    {
+      "name": "Mechanical keyboard",
+      "quantity": 1,
+      "unit_price": 4500
+    },
+    {
+      "name": "Desk mat",
+      "quantity": 1,
+      "unit_price": 600
+    }
+  ],
+  "total": 5100,
+  "currency": "INR"
+} 
+
+--- 2. list a customer's orders
+list_orders_by_customer({"customer_id": "CUST-001"})  isError=False
+{
+  "customer_id": "CUST-001",
+  "orders": [
+    {
+      "order_id": "ORD-1003",
+      "order_date": "2026-12-21",
+      "status": "pending",
+      "total": 5100,
+      "currency": "INR"
+    },
+    {
+      "order_id": "ORD-1002",
+      "order_date": "2026-12-18",
+      "status": "shipped",
+      "total": 1200,
+      "currency": "INR"
+    },
+    {
+      "order_id": "ORD-1001",
+      "order_date": "2026-12-10",
+      "status": "delivered",
+      "total": 700,
+      "currency": "INR"
+    }
+  ],
+  "count": 3,
+  "has_more": false
+} 
+
+--- 3. customer with no orders (not an error)
+list_orders_by_customer({"customer_id": "CUST-003"})  isError=False
+{
+  "customer_id": "CUST-003",
+  "orders": [],
+  "count": 0,
+  "has_more": false
+} 
+
+--- 4. cancel a pending order
+cancel_order({"order_id": "ORD-1003", "reason": "customer_request"})  isError=False
+{
+  "order_id": "ORD-1003",
+  "previous_status": "pending",
+  "status": "cancelled",
+  "reason": "customer_request"
+} 
+
+--- 5. the cancel is visible
+get_order({"order_id": "ORD-1003"})  isError=False
+{
+  "order_id": "ORD-1003",
+  "customer_id": "CUST-001",
+  "customer_name": "Asha Patel",
+  "order_date": "2026-12-21",
+  "status": "cancelled",
+  "items": [
+    {
+      "name": "Mechanical keyboard",
+      "quantity": 1,
+      "unit_price": 4500
+    },
+    {
+      "name": "Desk mat",
+      "quantity": 1,
+      "unit_price": 600
+    }
+  ],
+  "total": 5100,
+  "currency": "INR",
+  "cancel_reason": "customer_request"
+} 
+
+--- 6. wrong ID format
+get_order({"order_id": "1003"})  isError=True
+{
+  "error": {
+    "code": "INVALID_INPUT",
+    "field": "order_id",
+    "message": "'order_id' has the wrong format, got \"1003\"",
+    "how_to_fix": "Correct 'order_id' and call get_order again. Order ID: 'ORD-' followed by 4 digits, e.g. 'ORD-1003'.",
+    "retryable": true
+  }
+} 
+
+--- 7. missing required field
+get_order({})  isError=True
+{
+  "error": {
+    "code": "INVALID_INPUT",
+    "field": "order_id",
+    "message": "'order_id' is required",
+    "how_to_fix": "Add 'order_id' and call get_order again.",
+    "retryable": true
+  }
+} 
+
+--- 8. unknown parameter
+get_order({"order_id": "ORD-1001", "id": 5})  isError=True
+{
+  "error": {
+    "code": "INVALID_INPUT",
+    "field": "id",
+    "message": "unknown parameter 'id'",
+    "how_to_fix": "Remove it. Allowed parameters: order_id.",
+    "retryable": true
+  }
+} 
+
+--- 9. order does not exist
+get_order({"order_id": "ORD-9999"})  isError=True
+{
+  "error": {
+    "code": "ORDER_NOT_FOUND",
+    "field": "order_id",
+    "message": "no order with ID ORD-9999",
+    "how_to_fix": "Check the ID with the user, or call list_orders_by_customer to find it.",
+    "retryable": true
+  }
+} 
+
+--- 10. status not in the enum
+list_orders_by_customer({"customer_id": "CUST-001", "status": "open"})  isError=True
+{
+  "error": {
+    "code": "INVALID_INPUT",
+    "field": "status",
+    "message": "'status' must be one of ['pending', 'processing', 'shipped', 'delivered', 'cancelled'], got \"open\"",
+    "how_to_fix": "Correct 'status' and call list_orders_by_customer again. Only return orders with this status. Leave out for all orders.",
+    "retryable": true
+  }
+} 
+
+--- 11. customer does not exist
+list_orders_by_customer({"customer_id": "CUST-999"})  isError=True
+{
+  "error": {
+    "code": "CUSTOMER_NOT_FOUND",
+    "field": "customer_id",
+    "message": "no customer with ID CUST-999",
+    "how_to_fix": "Ask the user to confirm the customer ID.",
+    "retryable": true
+  }
+} 
+
+--- 12. cancel a shipped order
+cancel_order({"order_id": "ORD-1002", "reason": "wrong_item"})  isError=True
+{
+  "error": {
+    "code": "ORDER_NOT_CANCELLABLE",
+    "field": "order_id",
+    "message": "ORD-1002 is 'shipped'; only pending or processing orders can be cancelled",
+    "how_to_fix": "Do not retry. Tell the user the order's status and why it cannot be cancelled.",
+    "retryable": false
+  }
+} 
+
+--- 13. cancel the same order twice
+cancel_order({"order_id": "ORD-1003", "reason": "customer_request"})  isError=True
+{
+  "error": {
+    "code": "ORDER_NOT_CANCELLABLE",
+    "field": "order_id",
+    "message": "ORD-1003 is 'cancelled'; only pending or processing orders can be cancelled",
+    "how_to_fix": "Do not retry. Tell the user the order's status and why it cannot be cancelled.",
+    "retryable": false
+  }
+} 
+
+--- 14. unknown tool name (protocol error, not a tool result)
+JSON-RPC error: Unknown tool: delete_order
