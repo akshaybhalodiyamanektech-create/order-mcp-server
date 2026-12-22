@@ -12,10 +12,26 @@ A small [MCP](https://modelcontextprotocol.io) server in Python with 3 tools for
 
 Needs Python 3.11+ (and Node.js 22.23.4+ for the Inspector).
 
+**Windows (PowerShell)**
+
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+
+If PowerShell blocks the activate script, run `Set-ExecutionPolicy -Scope Process RemoteSigned` first. In Command Prompt use `.venv\Scripts\activate.bat`.
+
+**macOS / Linux**
+
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
+```
 
+**Then, on any system** (use `python` on Windows, `python3` if that is what you have):
+
+```bash
 python client_demo.py        # calls every tool from an MCP client
 python -m pytest -q          # 16 tests, all over a real stdio connection
 npx @modelcontextprotocol/inspector --web python server.py   # MCP Inspector
