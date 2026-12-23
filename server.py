@@ -4,11 +4,13 @@
     list_orders_by_customer   read a customer's orders
     cancel_order              change an order (destructive)
 
-Bad input and failed business rules come back as tool results with
-isError = true and a structured error the model can act on. Only an unknown
+Every failure inside a tool comes back as a tool result with isError = true and
+a structured error the model can act on: code, field, message, how_to_fix and
+retryable. That includes unexpected crashes (INTERNAL_ERROR). Only an unknown
 tool name is a JSON-RPC protocol error, as the MCP specification asks.
 """
 import json
+import logging
 
 import anyio
 from jsonschema import Draft202012Validator
@@ -20,16 +22,25 @@ from mcp.shared.exceptions import MCPError
 from data import CUSTOMERS, sample_orders
 
 ORDERS = sample_orders()
+log = logging.getLogger("order-system")
 
 ORDER_ID = {
     "type": "string",
     "pattern": "^ORD-[0-9]{4}$",
+    "maxLength": 8,
     "description": "Order ID: 'ORD-' followed by 4 digits, e.g. 'ORD-1003'.",
 }
 CUSTOMER_ID = {
     "type": "string",
     "pattern": "^CUST-[0-9]{3}$",
+    "maxLength": 8,
     "description": "Customer ID: 'CUST-' followed by 3 digits, e.g. 'CUST-001'. Not the customer's name.",
+}
+# What the model should do next when an order can no longer be cancelled
+CANNOT_CANCEL_NEXT = {
+    "shipped": "Do not retry. Tell the user it has already shipped and can no longer be cancelled.",
+    "delivered": "Do not retry. Tell the user it was already delivered and can no longer be cancelled.",
+    "cancelled": "Do not retry. Tell the user it was already cancelled; nothing more is needed.",
 }
 STATUSES = ["pending", "processing", "shipped", "delivered", "cancelled"]
 CANCELLABLE = ["pending", "processing"]
@@ -122,37 +133,55 @@ class OrderToolError(Exception):
             "field": field,
             "message": message,
             "how_to_fix": how_to_fix,
-            # true = the model can correct the input and call again
+            # true = calling again can work, after doing what how_to_fix says
             "retryable": retryable,
         }
 
 
-def check_input(name, args):
-    """Validate arguments against the tool's input schema; report the first problem."""
-    error = next(iter(sorted(VALIDATORS[name].iter_errors(args), key=lambda e: list(e.path))), None)
-    if error is None:
-        return
-    allowed = ", ".join(VALIDATORS[name].schema["properties"])
-    field = error.path[0] if error.path else None
+def short(value, limit=60):
+    """The rejected value as JSON, cut so a huge input is not echoed back in full."""
+    text = json.dumps(value)
+    return text if len(text) <= limit else text[:limit] + "..."
 
+
+def describe(name, error, args):
+    """Turn one schema violation into (field, message, how_to_fix) entries."""
+    properties = VALIDATORS[name].schema["properties"]
+    rule = error.validator_value
     if error.validator == "required":
-        field = next(f for f in error.validator_value if f not in args)
-        message, fix = f"'{field}' is required", f"Add '{field}' and call {name} again."
-    elif error.validator == "additionalProperties":
-        field = next(f for f in args if f not in error.schema["properties"])
-        message, fix = f"unknown parameter '{field}'", f"Remove it. Allowed parameters: {allowed}."
-    else:
-        got = json.dumps(error.instance)
-        rule = error.validator_value
-        message = {
-            "type": f"'{field}' must be of type {rule}, got {got}",
-            "pattern": f"'{field}' has the wrong format, got {got}",
-            "enum": f"'{field}' must be one of {rule}, got {got}",
-            "minimum": f"'{field}' must be at least {rule}, got {got}",
-            "maximum": f"'{field}' must be at most {rule}, got {got}",
-        }[error.validator]
-        fix = f"Correct '{field}' and call {name} again. {error.schema['description']}"
-    raise OrderToolError("INVALID_INPUT", field, message, fix, True)
+        # jsonschema yields one error per missing field, named in its message
+        field = next(f for f in rule if error.message.startswith(repr(f)))
+        return [(field, f"'{field}' is required", f"Add '{field}'. {properties[field]['description']}")]
+    if error.validator == "additionalProperties":
+        fix = f"Remove it. Allowed parameters: {', '.join(properties)}."
+        return [(f, f"unknown parameter '{short(f)[1:-1]}'", fix) for f in args if f not in properties]
+    field, got = error.path[0], short(error.instance)
+    message = {
+        "type": f"'{field}' must be of type {rule}, got {got}",
+        "pattern": f"'{field}' has the wrong format, got {got}",
+        "maxLength": f"'{field}' has the wrong format, got {got}",
+        "enum": f"'{field}' must be one of {rule}, got {got}",
+        "minimum": f"'{field}' must be at least {rule}, got {got}",
+        "maximum": f"'{field}' must be at most {rule}, got {got}",
+    }[error.validator]
+    return [(field, message, f"Correct '{field}'. {error.schema['description']}")]
+
+
+def check_input(name, args):
+    """Validate arguments against the tool's input schema and report every problem at once."""
+    problems = {}
+    for error in VALIDATORS[name].iter_errors(args):
+        for field, message, fix in describe(name, error, args):
+            problems.setdefault(field, (message, fix))
+    if not problems:
+        return
+    raise OrderToolError(
+        "INVALID_INPUT",
+        next(iter(problems)) if len(problems) == 1 else list(problems),
+        "; ".join(message for message, _ in problems.values()),
+        " ".join(fix for _, fix in problems.values()) + f" Then call {name} again.",
+        True,
+    )
 
 
 def find_order(order_id):
@@ -174,6 +203,7 @@ def list_orders_by_customer(customer_id, status=None, limit=10):
             "CUSTOMER_NOT_FOUND", "customer_id", f"no customer with ID {customer_id}",
             "Ask the user to confirm the customer ID.", True,
         )
+    limit = int(limit)
     matches = [
         o for o in ORDERS.values()
         if o["customer_id"] == customer_id and status in (None, o["status"])
@@ -195,7 +225,7 @@ def cancel_order(order_id, reason):
         raise OrderToolError(
             "ORDER_NOT_CANCELLABLE", "order_id",
             f"{order_id} is '{previous}'; only {' or '.join(CANCELLABLE)} orders can be cancelled",
-            "Do not retry. Tell the user the order's status and why it cannot be cancelled.", False,
+            CANNOT_CANCEL_NEXT[previous], False,
         )
     order["status"] = "cancelled"
     order["cancel_reason"] = reason
@@ -206,6 +236,14 @@ HANDLERS = {
     "get_order": get_order,
     "list_orders_by_customer": list_orders_by_customer,
     "cancel_order": cancel_order,
+}
+
+
+RETRY_ONCE = "Call it once more with the same input. If it fails again, tell the user the order system is unavailable."
+NEXT_AFTER_CRASH = {
+    "get_order": RETRY_ONCE,
+    "list_orders_by_customer": RETRY_ONCE,
+    "cancel_order": "Do not call cancel_order again yet. Call get_order to see whether the order was cancelled.",
 }
 
 
@@ -230,11 +268,18 @@ async def on_call_tool(ctx, params):
         return to_result(HANDLERS[params.name](**args))
     except OrderToolError as e:
         return to_result({"error": e.payload}, is_error=True)
+    except Exception:
+        log.exception("%s failed", params.name)
+        crash = OrderToolError(
+            "INTERNAL_ERROR", None, f"{params.name} failed because of a server problem, not your input",
+            NEXT_AFTER_CRASH[params.name], params.name != "cancel_order",
+        )
+        return to_result({"error": crash.payload}, is_error=True)
 
 
 server = Server(
     "order-system",
-    version="1.0.0",
+    version="1.1.0",
     instructions="Look up and cancel orders in a sample order system.",
     on_list_tools=on_list_tools,
     on_call_tool=on_call_tool,

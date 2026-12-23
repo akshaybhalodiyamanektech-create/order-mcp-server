@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "order-system": {
+      "type": "stdio",
+      "command": ".venv/bin/python",
+      "args": ["server.py"]
+    }
+  }
+}

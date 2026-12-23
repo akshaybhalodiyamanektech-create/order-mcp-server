@@ -33,7 +33,8 @@ pip install -r requirements.txt
 
 ```bash
 python client_demo.py        # calls every tool from an MCP client
-python -m pytest -q          # 16 tests, all over a real stdio connection
+python misuse_test.py        # 18 misuse cases, writes logs/misuse_test_log.md
+python -m pytest -q          # 27 tests
 npx @modelcontextprotocol/inspector --web python server.py   # MCP Inspector
 ```
 
@@ -41,7 +42,7 @@ Sample IDs: customers `CUST-001` to `CUST-003`, orders `ORD-1001` to `ORD-1005`.
 
 ## Errors
 
-Bad input and failed business rules return a normal tool result with `isError: true`, so the model can read the error and correct itself:
+Every failure inside a tool returns a normal tool result with `isError: true`, so the model can read the error and correct itself:
 
 ```json
 {
@@ -49,20 +50,37 @@ Bad input and failed business rules return a normal tool result with `isError: t
     "code": "ORDER_NOT_CANCELLABLE",
     "field": "order_id",
     "message": "ORD-1002 is 'shipped'; only pending or processing orders can be cancelled",
-    "how_to_fix": "Do not retry. Tell the user the order's status and why it cannot be cancelled.",
+    "how_to_fix": "Do not retry. Tell the user it has already shipped and can no longer be cancelled.",
     "retryable": false
   }
 }
 ```
 
-Codes: `INVALID_INPUT`, `ORDER_NOT_FOUND`, `CUSTOMER_NOT_FOUND`, `ORDER_NOT_CANCELLABLE`. `retryable: true` means the call can work once the input is corrected.
+| Code | When | `retryable` |
+|---|---|---|
+| `INVALID_INPUT` | missing field, wrong format or type, unknown parameter. All problems are reported at once; `field` is a list if there are several | true |
+| `ORDER_NOT_FOUND`, `CUSTOMER_NOT_FOUND` | the ID is well formed but does not exist | true |
+| `ORDER_NOT_CANCELLABLE` | the order is shipped, delivered or already cancelled | false |
+| `INTERNAL_ERROR` | the server itself failed. Details go to stderr, not to the model | true for reads, false for `cancel_order` |
+
+`how_to_fix` tells the model what to do next. `retryable: true` means calling again can work after doing that.
+
+Every misuse case with its input and returned error: [logs/misuse_test_log.md](logs/misuse_test_log.md)
 
 Two cases are different on purpose:
 
 - A customer with no orders returns an empty list, not an error.
 - An unknown tool name is a JSON-RPC protocol error (`-32602`), as the [MCP specification](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) asks.
 
+## Connect to Claude Code
+
+The repo has a project-scoped `.mcp.json`, so there is nothing to add by hand. After creating `.venv` as above, start `claude` from this folder, approve the `order-system` server when asked, and check it with `/mcp`.
+
+The paths in `.mcp.json` are for Linux, macOS and WSL. On native Windows, change the command to `.venv\Scripts\python.exe`.
+
 ## Tools being called in the MCP Inspector
+
+Taken on version 1.0.0, so the wording of the two errors is slightly older than what the server returns now.
 
 **get_order**
 ![get_order](screenshots/01_get_order.png)
@@ -85,5 +103,7 @@ Full client output: [logs/client_run.txt](logs/client_run.txt)
 
 - `server.py`: tool definitions, input checks, handlers
 - `data.py`: sample customers and orders
+- `.mcp.json`: Claude Code configuration
+- `misuse_test.py`: misuse cases and log writer
 - `client_demo.py`: MCP client that calls every tool
 - `tests/test_server.py`: tests

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import anyio
 import pytest
-from mcp import StdioServerParameters
+from mcp import StdioServerParameters, types
 from mcp.client import Client
 from mcp.client.stdio import stdio_client
 from mcp.shared.exceptions import MCPError
@@ -73,6 +73,12 @@ def test_cancel_changes_the_order_once():
     ("list_orders_by_customer", {"customer_id": "CUST-001", "limit": 99}, "INVALID_INPUT", "limit", True),
     ("list_orders_by_customer", {"customer_id": "CUST-999"}, "CUSTOMER_NOT_FOUND", "customer_id", True),
     ("cancel_order", {"order_id": "ORD-1003"}, "INVALID_INPUT", "reason", True),
+    ("get_order", {"order_id": "ORD-1003\n"}, "INVALID_INPUT", "order_id", True),
+    ("get_order", {"order_id": None}, "INVALID_INPUT", "order_id", True),
+    ("cancel_order", {}, "INVALID_INPUT", ["order_id", "reason"], True),
+    ("cancel_order", {"order_id": "1002", "reason": "bored"}, "INVALID_INPUT", ["order_id", "reason"], True),
+    ("cancel_order", {"order_id": "ORD-9999", "reason": "other"}, "ORDER_NOT_FOUND", "order_id", True),
+    ("cancel_order", {"order_id": "ORD-1001", "reason": "other"}, "ORDER_NOT_CANCELLABLE", "order_id", False),
     ("cancel_order", {"order_id": "ORD-1002", "reason": "other"}, "ORDER_NOT_CANCELLABLE", "order_id", False),
 ])
 def test_structured_errors(name, args, code, field, retryable):
@@ -89,3 +95,41 @@ def test_unknown_tool_is_a_protocol_error():
         call(("delete_order", {}))
     text = repr(caught.value)
     assert "Unknown tool: delete_order" in text
+
+
+def test_whole_number_float_limit_works():
+    [r] = call(("list_orders_by_customer", {"customer_id": "CUST-001", "limit": 2.0}))
+    assert not r.is_error and r.structured_content["count"] == 2
+
+
+def test_huge_input_is_not_echoed_back():
+    [r] = call(("get_order", {"order_id": "A" * 5000}))
+    assert r.is_error and len(r.content[0].text) < 600
+
+
+def test_a_failed_cancel_changes_nothing():
+    _, after = call(
+        ("cancel_order", {"order_id": "ORD-1002", "reason": "other"}),
+        ("get_order", {"order_id": "ORD-1002"}),
+    )
+    assert after.structured_content["status"] == "shipped"
+
+
+@pytest.mark.parametrize("name, args, retryable", [
+    ("get_order", {"order_id": "ORD-1001"}, True),
+    ("cancel_order", {"order_id": "ORD-1003", "reason": "other"}, False),
+])
+def test_a_crash_becomes_a_structured_error(monkeypatch, name, args, retryable):
+    """In-process, because a crash has to be forced."""
+    monkeypatch.syspath_prepend(str(SERVER.parent))
+    import server
+
+    def boom(**_):
+        raise RuntimeError("db password is hunter2")
+
+    monkeypatch.setitem(server.HANDLERS, name, boom)
+    params = types.CallToolRequestParams(name=name, arguments=args)
+    r = anyio.run(server.on_call_tool, None, params)
+    error = r.structured_content["error"]
+    assert r.is_error and (error["code"], error["retryable"]) == ("INTERNAL_ERROR", retryable)
+    assert "hunter2" not in r.content[0].text

@@ -106,7 +106,7 @@ get_order({"order_id": "1003"})  isError=True
     "code": "INVALID_INPUT",
     "field": "order_id",
     "message": "'order_id' has the wrong format, got \"1003\"",
-    "how_to_fix": "Correct 'order_id' and call get_order again. Order ID: 'ORD-' followed by 4 digits, e.g. 'ORD-1003'.",
+    "how_to_fix": "Correct 'order_id'. Order ID: 'ORD-' followed by 4 digits, e.g. 'ORD-1003'. Then call get_order again.",
     "retryable": true
   }
 } 
@@ -118,7 +118,7 @@ get_order({})  isError=True
     "code": "INVALID_INPUT",
     "field": "order_id",
     "message": "'order_id' is required",
-    "how_to_fix": "Add 'order_id' and call get_order again.",
+    "how_to_fix": "Add 'order_id'. Order ID: 'ORD-' followed by 4 digits, e.g. 'ORD-1003'. Then call get_order again.",
     "retryable": true
   }
 } 
@@ -130,7 +130,7 @@ get_order({"order_id": "ORD-1001", "id": 5})  isError=True
     "code": "INVALID_INPUT",
     "field": "id",
     "message": "unknown parameter 'id'",
-    "how_to_fix": "Remove it. Allowed parameters: order_id.",
+    "how_to_fix": "Remove it. Allowed parameters: order_id. Then call get_order again.",
     "retryable": true
   }
 } 
@@ -154,7 +154,7 @@ list_orders_by_customer({"customer_id": "CUST-001", "status": "open"})  isError=
     "code": "INVALID_INPUT",
     "field": "status",
     "message": "'status' must be one of ['pending', 'processing', 'shipped', 'delivered', 'cancelled'], got \"open\"",
-    "how_to_fix": "Correct 'status' and call list_orders_by_customer again. Only return orders with this status. Leave out for all orders.",
+    "how_to_fix": "Correct 'status'. Only return orders with this status. Leave out for all orders. Then call list_orders_by_customer again.",
     "retryable": true
   }
 } 
@@ -178,7 +178,7 @@ cancel_order({"order_id": "ORD-1002", "reason": "wrong_item"})  isError=True
     "code": "ORDER_NOT_CANCELLABLE",
     "field": "order_id",
     "message": "ORD-1002 is 'shipped'; only pending or processing orders can be cancelled",
-    "how_to_fix": "Do not retry. Tell the user the order's status and why it cannot be cancelled.",
+    "how_to_fix": "Do not retry. Tell the user it has already shipped and can no longer be cancelled.",
     "retryable": false
   }
 } 
@@ -190,7 +190,7 @@ cancel_order({"order_id": "ORD-1003", "reason": "customer_request"})  isError=Tr
     "code": "ORDER_NOT_CANCELLABLE",
     "field": "order_id",
     "message": "ORD-1003 is 'cancelled'; only pending or processing orders can be cancelled",
-    "how_to_fix": "Do not retry. Tell the user the order's status and why it cannot be cancelled.",
+    "how_to_fix": "Do not retry. Tell the user it was already cancelled; nothing more is needed.",
     "retryable": false
   }
 } 
